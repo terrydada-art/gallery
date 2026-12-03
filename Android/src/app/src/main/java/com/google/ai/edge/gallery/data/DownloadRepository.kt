@@ -830,14 +830,20 @@ class DefaultDownloadRepository(
         // Download from global model manager. Open the global model manager screen.
         taskId == DOWNLOAD_FROM_GLOBAL_MODEL_MANAGER_TASK_ID ->
           Intent(Intent.ACTION_VIEW, "com.google.ai.edge.gallery://global_model_manager".toUri())
-            .apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+            .apply {
+              flags = Intent.FLAG_ACTIVITY_NEW_TASK
+              setPackage(context.packageName)
+            }
         // Otherwise, create the deep link as before.
         else ->
           Intent(
               Intent.ACTION_VIEW,
               "com.google.ai.edge.gallery://model/$taskId/${modelName}".toUri(),
             )
-            .apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+            .apply {
+              flags = Intent.FLAG_ACTIVITY_NEW_TASK
+              setPackage(context.packageName)
+            }
       }
 
     // Create a PendingIntent

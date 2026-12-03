@@ -1,1 +1,4 @@
 .DS_Store
+
+# Local model files (multi-GB, never commit)
+*.litertlm

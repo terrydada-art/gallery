@@ -33,11 +33,13 @@ android {
   compileSdk { this.version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
-    applicationId = "com.google.aiedge.gallery"
+    // Separate id so this NPU build installs side by side with the official app.
+    applicationId = "com.google.aiedge.gallery.npu"
     minSdk = 31
     targetSdk = 37
-    versionCode = 55
-    versionName = "1.0.25"
+    // CI may override these (APP_VERSION_CODE / APP_VERSION_NAME) so each release can upgrade.
+    versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 55
+    versionName = System.getenv("APP_VERSION_NAME") ?: "1.0.25"
 
     // Needed for HuggingFace auth workflows.
     // Use the scheme of the "Redirect URLs" in HuggingFace app.
@@ -49,13 +51,30 @@ android {
     buildConfigField("String", "FEEDBACK_API_KEY", "\"\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    // Snapdragon phones are arm64 only; drops the armeabi-v7a/x86/x86_64 copies of every .so.
+    ndk { abiFilters += "arm64-v8a" }
+  }
+
+  // CI signs with a fixed key from GitHub Secrets so released APKs upgrade each other; local
+  // builds without SIGNING_STORE_FILE keep using the machine's debug key.
+  val ciStoreFile = System.getenv("SIGNING_STORE_FILE")?.let { file(it) }?.takeIf { it.exists() }
+  signingConfigs {
+    if (ciStoreFile != null) {
+      create("ci") {
+        storeFile = ciStoreFile
+        storePassword = System.getenv("SIGNING_STORE_PASSWORD")
+        keyAlias = System.getenv("SIGNING_KEY_ALIAS")
+        keyPassword = System.getenv("SIGNING_KEY_PASSWORD")
+      }
+    }
   }
 
   buildTypes {
     release {
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      signingConfig = signingConfigs.getByName("debug")
+      signingConfig = signingConfigs.getByName(if (ciStoreFile != null) "ci" else "debug")
     }
   }
   compileOptions {
@@ -66,7 +85,34 @@ android {
     compose = true
     buildConfig = true
   }
-  packaging { jniLibs { pickFirsts.add("**/liblitertlm_jni.so") } }
+  packaging {
+    jniLibs {
+      pickFirsts.add("**/liblitertlm_jni.so")
+      // Extract .so files to nativeLibraryDir: the Hexagon DSP loads the QNN Skel libraries by
+      // file path, and Backend.NPU(nativeLibraryDir) looks up the dispatch library there.
+      useLegacyPackaging = true
+      // Keep only the QNN HTP backend for Hexagon v69 (SM8450, 8 Gen 1) and v79 (SM8750,
+      // 8 Elite). Models are AOT-compiled .litertlm files, so the on-device (JIT) compiler
+      // (libQnnHtpPrepare + LiteRT compiler plugin) is not needed.
+      excludes +=
+        listOf(
+          "**/libQnnDsp.so",
+          "**/libQnnDspV66Skel.so",
+          "**/libQnnDspV66Stub.so",
+          "**/libQnnGpu.so",
+          "**/libQnnHtpPrepare.so",
+          "**/libLiteRtCompilerPlugin_Qualcomm.so",
+          "**/libQnnHtpV68Skel.so",
+          "**/libQnnHtpV68Stub.so",
+          "**/libQnnHtpV73Skel.so",
+          "**/libQnnHtpV73Stub.so",
+          "**/libQnnHtpV75Skel.so",
+          "**/libQnnHtpV75Stub.so",
+          "**/libQnnHtpV81Skel.so",
+          "**/libQnnHtpV81Stub.so",
+        )
+    }
+  }
 }
 
 kotlin {
@@ -96,6 +142,9 @@ dependencies {
   implementation(libs.androidx.security.crypto)
   implementation(libs.androidx.webkit)
   implementation(libs.litertlm)
+  // Qualcomm NPU: LiteRT dispatch/compiler plugins + QNN HTP runtime (Skel/Stub per Hexagon gen).
+  implementation(libs.litert.npu.qualcomm)
+  implementation(libs.qnn.runtime)
   implementation(libs.commonmark)
   implementation(libs.richtext)
   implementation(libs.camerax.core)

@@ -1,0 +1,114 @@
+name: Build NPU APK
+
+on:
+  push:
+    branches: ["snapdragon-npu"]
+    paths:
+      - "Android/**"
+      - ".github/workflows/release_npu_apk.yml"
+    tags:
+      - "v*-npu*"
+  workflow_dispatch:
+
+permissions:
+  contents: write # create GitHub Releases on tag pushes
+
+concurrency:
+  group: npu-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and publish NPU APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./Android/src
+    env:
+      IS_TAG: ${{ startsWith(github.ref, 'refs/tags/') }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle (with cache)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install Android SDK Platform 37
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" > /dev/null
+
+      - name: Compute version
+        run: |
+          if [ "$IS_TAG" = "true" ]; then
+            name="${GITHUB_REF_NAME#v}"
+          else
+            name="1.0.25-npu-ci.${GITHUB_RUN_NUMBER}"
+          fi
+          # Always above the locally built versionCode (55) and increasing per run.
+          echo "APP_VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=${name}" >> "$GITHUB_ENV"
+          echo "Version: ${name} ($((1000 + GITHUB_RUN_NUMBER)))"
+
+      - name: Decode signing keystore
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$SIGNING_KEYSTORE_BASE64" ]; then
+            echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/signing.keystore"
+            echo "SIGNING_STORE_FILE=$RUNNER_TEMP/signing.keystore" >> "$GITHUB_ENV"
+            echo "Using the signing key from repository secrets."
+          else
+            echo "::warning::SIGNING_KEYSTORE_BASE64 is not set; the APK is signed with a throwaway debug key."
+          fi
+
+      - name: Build release APK
+        env:
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Check APK contents and signature
+        run: |
+          apk=app/build/outputs/apk/release/app-release.apk
+          bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          "$bt/apksigner" verify --print-certs "$apk" | grep -E "SHA-256"
+          unzip -l "$apk" | grep -E "libLiteRtDispatch_Qualcomm|libQnnHtp(V69|V79)?(Skel|Stub)?\.so|libQnnSystem"
+          out="edge-gallery-npu-${APP_VERSION_NAME}.apk"
+          cp "$apk" "$GITHUB_WORKSPACE/$out"
+          (cd "$GITHUB_WORKSPACE" && sha256sum "$out" > "$out.sha256")
+          echo "APK_NAME=$out" >> "$GITHUB_ENV"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APK_NAME }}
+          path: |
+            ${{ env.APK_NAME }}
+            ${{ env.APK_NAME }}.sha256
+          retention-days: 30
+
+      - name: Create GitHub Release
+        if: env.IS_TAG == 'true'
+        working-directory: ${{ github.workspace }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<EOF
+          Edge Gallery NPU ${APP_VERSION_NAME}: Google AI Edge Gallery with the Qualcomm Hexagon NPU (QNN HTP) runtime.
+
+          - Package: \`com.google.aiedge.gallery.npu\` (installs beside the official app)
+          - NPU runtime: Hexagon v69 (SM8450 / SM8475) and v79 (SM8750)
+          - arm64-v8a, Android 12+
+
+          Import an NPU \`.litertlm\` built for your chip and select **NPU** under "Compatible accelerators". See [README](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/README.md).
+
+          SHA-256: \`$(cut -d' ' -f1 "${APK_NAME}.sha256")\`
+          EOF
+          gh release create "$GITHUB_REF_NAME" "$APK_NAME" "$APK_NAME.sha256" \
+            --title "Edge Gallery NPU ${APP_VERSION_NAME}" --notes-file notes.md

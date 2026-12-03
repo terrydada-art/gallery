@@ -54,6 +54,8 @@ class NotificationReceiver : BroadcastReceiver() {
             data = deeplink.toUri()
           }
           flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+          // Stay in this app even when another Gallery build shares the deep-link scheme.
+          setPackage(context.packageName)
         }
 
       val pendingIntent =

@@ -53,7 +53,7 @@ Files changed:
 2. Download an NPU model (`.litertlm`) built for your chip and put it in the phone's `Download` folder.
 3. In the app: "Models" → "Import model" (bottom right) → "Import model from local file" → pick the model.
 4. In the import dialog, **scroll to the bottom** to "Compatible accelerators": **select NPU and deselect CPU**.
-5. For text-only models, turn off "Support image" and "Support audio".
+5. For text-only models, turn off "Support image" and "Support audio". For models with the vision and audio encoders added (see below), turn them on.
 6. After the import, pick the model in AI Chat or Benchmark. The screen shows "Model on NPU".
 
 ## Recommended models (SM8450 / SM8475)
@@ -65,6 +65,21 @@ Google publishes NPU models only for SM8550 and newer. These models were compile
 | **Gemma 4 E2B QAT (recommended)** | [`gemma4-e2b-qat_sm8450.litertlm`](https://huggingface.co/assassinshadow/Gemma-4-E2B-it-text-SM8450-LiteRT-LM-NPU) | 2.97 GB | Fastest, Google's QAT weights, 4K context, text only |
 | Qwen 3.5 2B | [`qwen35-2b_sm8450.litertlm`](https://huggingface.co/assassinshadow/Qwen3.5-2B-SM8450-LiteRT-LM-NPU) | 2.16 GB | Stronger Chinese, thinking mode |
 | Granite 4.2 3B | [`granite42-3b-ctx2048_sm8450.litertlm`](https://huggingface.co/assassinshadow/Granite-4.2-3B-SM8450-LiteRT-LM-NPU) | 2.01 GB | 3B parameters, GPTQ 4-bit, mostly English |
+
+### Adding image and audio input (photo and speech translation)
+
+The SM8450 Gemma 4 E2B above is a text-only model. [tools/add_multimodal_encoders.py](tools/add_multimodal_encoders.py) downloads only the vision and audio encoders (6 sections, about 332 MB) of Google's [`gemma-4-E2B-it.litertlm`](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm) and packs them with the sections of the original file into a new file:
+
+```
+pip install litert-lm-builder
+python tools/add_multimodal_encoders.py gemma4-e2b-qat_sm8450.litertlm gemma4-e2b-qat-multimodal_sm8450.litertlm
+```
+
+- The new file is about 3.30 GB. Every section is a byte-for-byte copy of its source; the script checks them with SHA-256 before it finishes.
+- The text model still runs on the NPU, images on the GPU and audio on the CPU. The app needs no change.
+- On import, select NPU and turn on "Support image" and "Support audio".
+- The context is still 4096 tokens; one image takes about 280 tokens.
+- The model author verified the same approach on their Snapdragon 888 build. The SM8450 build has not been tested on a phone yet.
 
 On SM8750 (8 Elite), use Google's official [litert-community](https://huggingface.co/litert-community) `*_sm8750.litertlm` models.
 

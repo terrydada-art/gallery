@@ -53,7 +53,7 @@ adb shell getprop ro.soc.model
 2. 下載符合手機晶片的 NPU 模型（`.litertlm`），放到手機的 `Download` 資料夾。
 3. App →「Models」→ 右下角「Import model」→「Import model from local file」→ 選擇模型。
 4. 在匯入視窗**捲到最底部**的「Compatible accelerators」：**選 NPU，取消 CPU**。
-5. 純文字模型請關閉「Support image」和「Support audio」。
+5. 純文字模型請關閉「Support image」和「Support audio」；加上圖片與語音的模型（見下方）請打開。
 6. 匯入完成後，在 AI Chat 或 Benchmark 選擇模型，畫面會顯示「Model on NPU」。
 
 ## 推薦模型（SM8450 / SM8475）
@@ -65,6 +65,21 @@ Google 官方只發布 SM8550 以上晶片的 NPU 模型。以下是社群作者
 | **Gemma 4 E2B QAT（推薦）** | [`gemma4-e2b-qat_sm8450.litertlm`](https://huggingface.co/assassinshadow/Gemma-4-E2B-it-text-SM8450-LiteRT-LM-NPU) | 2.97 GB | 最快，Google QAT 權重，4K 上下文，純文字 |
 | Qwen 3.5 2B | [`qwen35-2b_sm8450.litertlm`](https://huggingface.co/assassinshadow/Qwen3.5-2B-SM8450-LiteRT-LM-NPU) | 2.16 GB | 中文較強，支援思考模式 |
 | Granite 4.2 3B | [`granite42-3b-ctx2048_sm8450.litertlm`](https://huggingface.co/assassinshadow/Granite-4.2-3B-SM8450-LiteRT-LM-NPU) | 2.01 GB | 3B 參數、GPTQ 4-bit，偏英文 |
+
+### 加上圖片與語音（拍照翻譯、語音翻譯）
+
+上面的 SM8450 Gemma 4 E2B 只有文字模型。[tools/add_multimodal_encoders.py](tools/add_multimodal_encoders.py) 會從 Google 官方的 [`gemma-4-E2B-it.litertlm`](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm) 只下載視覺與音訊編碼器（6 個區段，約 332 MB），和原檔的區段一起重新打包成新檔：
+
+```
+pip install litert-lm-builder
+python tools/add_multimodal_encoders.py gemma4-e2b-qat_sm8450.litertlm gemma4-e2b-qat-multimodal_sm8450.litertlm
+```
+
+- 新檔約 3.30 GB。每個區段都和來源逐位元組相同，腳本結束前會用 SHA-256 檢查。
+- 文字模型照樣在 NPU 執行，圖片走 GPU、語音走 CPU，App 不用改。
+- 匯入時選 NPU，並打開「Support image」和「Support audio」。
+- 上下文仍是 4096 token，一張圖約佔 280 token。
+- 同樣的作法已由原作者在 Snapdragon 888 版驗證過；SM8450 版尚未實機測試。
 
 SM8750（8 Elite）可以使用 Google 官方的 [litert-community](https://huggingface.co/litert-community) `*_sm8750.litertlm` 模型。
 

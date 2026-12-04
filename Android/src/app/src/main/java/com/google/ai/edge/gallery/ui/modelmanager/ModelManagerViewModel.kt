@@ -136,6 +136,8 @@ private const val TEXT_INPUT_HISTORY_MAX_SIZE = 50
 private const val MODEL_ALLOWLIST_FILENAME = "model_allowlist.json"
 private const val ALLOWLIST_BASE_URL =
   "https://raw.githubusercontent.com/google-ai-edge/gallery/refs/heads/main/model_allowlists"
+// Newest allowlist published upstream; used when the one for this app version is not (yet) there.
+private const val FALLBACK_ALLOWLIST_VERSION = "1_0_23"
 
 /**
  * Longest time [ModelManagerViewModel.initializeModel] waits for an in-flight cleanup of the same
@@ -2449,10 +2451,16 @@ constructor(
 
         if (modelAllowlist == null) {
           // Load from github.
-          var version = BuildConfig.VERSION_NAME.replace(".", "_")
-          val url = getAllowlistUrl(version)
+          // Drop suffixes such as "-npu.1" so CI builds look up the upstream list too.
+          val version = BuildConfig.VERSION_NAME.substringBefore("-").replace(".", "_")
+          var url = getAllowlistUrl(version)
           Log.d(TAG, "Loading model allowlist from internet. Url: $url")
-          val data = getJsonResponse<ModelAllowlist>(url = url)
+          var data = getJsonResponse<ModelAllowlist>(url = url)
+          if (data?.jsonObj == null && version != FALLBACK_ALLOWLIST_VERSION) {
+            url = getAllowlistUrl(FALLBACK_ALLOWLIST_VERSION)
+            Log.w(TAG, "No allowlist for version $version. Trying the fallback: $url")
+            data = getJsonResponse<ModelAllowlist>(url = url)
+          }
           modelAllowlist = data?.jsonObj
 
           if (modelAllowlist == null) {
@@ -2512,7 +2520,14 @@ constructor(
             }
           }
 
-          val model = allowedModel.toModel() ?: continue
+          // A malformed entry (e.g. an old-format local allowlist) skips that model only.
+          val model =
+            try {
+              allowedModel.toModel()
+            } catch (e: Exception) {
+              Log.e(TAG, "Skipping model '${allowedModel.name}': invalid allowlist entry", e)
+              null
+            } ?: continue
 
           if (model.isSupplementary) {
             if (!shouldIncludeSupplementaryAllowlistModel(model)) {
@@ -2591,6 +2606,8 @@ constructor(
         Log.d(TAG, "loadModelAllowlist: Done")
       } catch (e: Exception) {
         Log.e(TAG, "Failed to load model allowlist", e)
+        // Show the error (with retry) instead of leaving the loading spinner up forever.
+        _uiState.update { it.copy(loadingModelAllowlistError = "Failed to load model list") }
       }
     }
   }
